@@ -188,7 +188,7 @@ fn snap(
     with(|s| {
         let mouse_down = mouse.as_ref().is_some_and(|m| m.left);
         s.in_game = game.is_some_and(|g| g.current == GAME_SCREEN);
-        let get = |k: &str, d: i32| values.as_ref().and_then(|v| v.values.iter().find(|o| o.key == k).map(|o| o.value)).unwrap_or(d);
+        let get = |k: &str, d: i32| values.as_ref().and_then(|v| v.get(k)).unwrap_or(d);
         let warn = get(OPT_WARN, 60).clamp(2, 99);
         s.opts = Opts {
             enabled: get(OPT_ENABLED, 1) != 0,
@@ -359,7 +359,7 @@ impl State {
 
     fn spawn(&mut self, cmds: &mut Commands) {
         let (o, s) = (self.opts, &self.saved);
-        let Some(page) = host::page_spawn(PAGE, PAGE_HTML, PAGE_CSS, s.x as i32, s.y as i32) else { return };
+        let Some(page) = host::page_open(PAGE, PAGE_HTML, PAGE_CSS, Some((s.x as i32, s.y as i32))) else { return };
         // The stored size, else the default for the options: it fits the full equipment list.
         let size = |saved: f32, default: f32| if saved > 0.0 { saved } else { default * o.scale };
         let mut n = Node::abs(s.x, s.y, size(s.w, if o.names { 250.0 } else { 150.0 }), size(s.h, 250.0));
@@ -370,26 +370,26 @@ impl State {
         if s.locked {
             cmds.entity(root).remove::<UiMovable>();
         }
-        host::page_edit(page, "panel", &PageChange::Style(("font-size".into(), format!("{}px", FONT_PX * o.scale))));
-        host::page_edit(page, "title", &PageChange::Text(if o.names { "Equipment Durability" } else { "Equipment" }.into()));
-        host::page_edit(page, "list", &class(!o.names, "no-names"));
-        host::page_edit(page, "list", &class(o.values, "values"));
+        host::page_edit(page, &host::PageTarget::Id("panel".into()), &PageChange::Style(("font-size".into(), format!("{}px", FONT_PX * o.scale))));
+        host::page_edit(page, &host::PageTarget::Id("title".into()), &PageChange::Text(if o.names { "Equipment Durability" } else { "Equipment" }.into()));
+        host::page_edit(page, &host::PageTarget::Id("list".into()), &class(!o.names, "no-names"));
+        host::page_edit(page, &host::PageTarget::Id("list".into()), &class(o.values, "values"));
         self.ui = Some(Ui { page, list: 0 });
         self.label_buttons(page);
     }
 
     fn label_buttons(&self, page: u64) {
-        host::page_edit(page, "min", &PageChange::Text(if self.saved.minimized { "+" } else { "-" }.into()));
-        host::page_edit(page, "lock", &PageChange::Text(if self.saved.locked { "LOCK" } else { "MOVE" }.into()));
+        host::page_edit(page, &host::PageTarget::Id("min".into()), &PageChange::Text(if self.saved.minimized { "+" } else { "-" }.into()));
+        host::page_edit(page, &host::PageTarget::Id("lock".into()), &PageChange::Text(if self.saved.locked { "LOCK" } else { "MOVE" }.into()));
     }
 
     /// Fills the header's overall and the rows. False while the page hasn't loaded.
     fn build_list(&self, cmds: &mut Commands, rows: &[Row]) -> bool {
         let Some(page) = self.ui.as_ref().filter(|u| u.list != 0).map(|u| u.page) else { return false };
         let overall = logic::overall(rows);
-        host::page_edit(page, "overall", &PageChange::Text(overall.map_or("—".into(), |(avg, _)| format!("{avg}%"))));
+        host::page_edit(page, &host::PageTarget::Id("overall".into()), &PageChange::Text(overall.map_or("—".into(), |(avg, _)| format!("{avg}%"))));
         for b in [Band::Ok, Band::Warn, Band::Danger] {
-            host::page_edit(page, "overall", &class(overall.is_some_and(|(_, worst)| worst == b), band_class(b)));
+            host::page_edit(page, &host::PageTarget::Id("overall".into()), &class(overall.is_some_and(|(_, worst)| worst == b), band_class(b)));
         }
 
         let shown: Vec<&Row> = if self.saved.minimized {
@@ -398,19 +398,19 @@ impl State {
             rows.iter().filter(|r| r.reading.percent <= self.opts.hide_above as f32).collect()
         };
         let empty = shown.is_empty() && !self.saved.minimized;
-        host::page_edit(page, "no-items", &class(empty && rows.is_empty(), "on"));
-        host::page_edit(page, "all-hidden", &class(empty && !rows.is_empty(), "on"));
+        host::page_edit(page, &host::PageTarget::Id("no-items".into()), &class(empty && rows.is_empty(), "on"));
+        host::page_edit(page, &host::PageTarget::Id("all-hidden".into()), &class(empty && !rows.is_empty(), "on"));
 
         host::page_clear(page, "list");
         for r in shown {
             let Some(row) = host::page_clone(page, "list", "row") else { return false };
             let part = |name: &str, change: PageChange| {
                 if let Some(e) = host::page_part(page, row, name) {
-                    host::page_edit_element(page, e, &change);
+                    host::page_edit(page, &host::PageTarget::Element(e), &change);
                 }
             };
-            host::page_edit_element(page, row, &PageChange::Attr(("data-arg".into(), format!("row:{}", r.serial))));
-            host::page_edit_element(page, row, &PageChange::AddClass(band_class(r.band).into()));
+            host::page_edit(page, &host::PageTarget::Element(row), &PageChange::Attr(("data-arg".into(), format!("row:{}", r.serial))));
+            host::page_edit(page, &host::PageTarget::Element(row), &PageChange::AddClass(band_class(r.band).into()));
             part("icon", PageChange::Attr(("src".into(), format!("art:{}?hue={}", r.graphic, r.hue & 0x7FFF))));
             part("name", PageChange::Text(r.name.clone()));
             part("fill", PageChange::Style(("width".into(), format!("{}%", r.reading.percent.clamp(0.0, 100.0)))));
@@ -421,7 +421,7 @@ impl State {
             };
             part("readout", PageChange::Text(readout));
             // The host's own item tooltip; a drag on a row doesn't move the window.
-            cmds.entity(Entity::from_bits(row)).insert((UiTooltipSerial { serial: r.serial }, Interaction::NONE, UiNoWindowDrag {}));
+            cmds.entity(Entity::from_bits(row)).insert((UiTooltip { serial: r.serial, ..Default::default() }, Interaction::NONE, UiNoWindowDrag {}));
         }
         true
     }
